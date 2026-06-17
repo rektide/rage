@@ -45,4 +45,8 @@ pub(crate) struct AgeOptions {
     #[arg(short = 'y')]
     #[arg(help = fl!("keygen-help-flag-convert"))]
     pub(crate) convert: bool,
+
+    #[arg(long)]
+    #[arg(help = fl!("keygen-help-flag-tagpq"))]
+    pub(crate) tagpq: bool,
 }

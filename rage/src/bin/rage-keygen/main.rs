@@ -49,13 +49,27 @@ fn main() -> Result<(), error::Error> {
     if opts.convert {
         convert(opts.input, output)
     } else {
-        generate(output).map_err(error::Error::FailedToWriteOutput)
+        generate(opts.tagpq, output).map_err(error::Error::FailedToWriteOutput)
     }
 }
 
-fn generate(mut output: file_io::OutputWriter) -> io::Result<()> {
-    let sk = age::x25519::Identity::generate();
-    let pk = sk.to_public();
+fn generate(tagpq: bool, mut output: file_io::OutputWriter) -> io::Result<()> {
+    // Branch on the key kind. Both identities expose the same
+    // `to_public()` / `to_string()` surface, so the output formatting is
+    // identical for both.
+    let pk_line;
+    let secret_line;
+    if tagpq {
+        let sk = age::tagpq::Identity::generate();
+        let pk = sk.to_public();
+        pk_line = format!("{}", pk);
+        secret_line = sk.to_string().expose_secret().to_owned();
+    } else {
+        let sk = age::x25519::Identity::generate();
+        let pk = sk.to_public();
+        pk_line = format!("{}", pk);
+        secret_line = sk.to_string().expose_secret().to_owned();
+    }
 
     writeln!(
         output,
@@ -63,11 +77,11 @@ fn generate(mut output: file_io::OutputWriter) -> io::Result<()> {
         fl!("identity-file-created"),
         chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
     )?;
-    writeln!(output, "# {}: {}", fl!("identity-file-pubkey"), pk)?;
-    writeln!(output, "{}", sk.to_string().expose_secret())?;
+    writeln!(output, "# {}: {}", fl!("identity-file-pubkey"), pk_line)?;
+    writeln!(output, "{}", secret_line)?;
 
     if !output.is_terminal() {
-        eprintln!("{}: {}", fl!("tty-pubkey"), pk);
+        eprintln!("{}: {}", fl!("tty-pubkey"), pk_line);
     }
 
     Ok(())

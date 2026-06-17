@@ -112,6 +112,7 @@ rage-after-help-example =
 
 keygen-help-flag-output = {help-flag-output} По умолчанию использует стандартный вывод.
 keygen-help-flag-convert = Преобразовать файл идентификации в файл получателей.
+keygen-help-flag-tagpq = Генерировать предложенный rage помеченный постквантовый идентификатор (mlkem768p256tag) вместо идентификатора X25519 по умолчанию.
 
 ## Formatting
 

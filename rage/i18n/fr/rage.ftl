@@ -116,6 +116,7 @@ rage-after-help-example =
 
 keygen-help-flag-output = {help-flag-output} Par défaut, la sortie standard.
 keygen-help-flag-convert = Convertit un fichier d'identité en un fichier de destinataires.
+keygen-help-flag-tagpq = Génère une identité post-quantique étiquetée (mlkem768p256tag) proposée par rage au lieu de l'identité X25519 par défaut.
 
 ## Formatting
 

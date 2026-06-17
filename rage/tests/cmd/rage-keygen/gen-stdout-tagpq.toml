@@ -1,0 +1,11 @@
+bin.name = "rage-keygen"
+args = "--tagpq"
+stdout = """
+# created: 20[..]-[..]-[..]T[..]:[..]:[..]
+# public key: age1tagpq1[..]
+AGE-SECRET-KEY-TAGPQ-1[..]
+"""
+# Because trycmd isn't a terminal, rage-keygen thinks stdout is piped to a file.
+stderr = """
+Public key: age1tagpq1[..]
+"""
