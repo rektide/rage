@@ -18,11 +18,29 @@ use crate::plugin;
 
 const IDENTITY_SIZE_LIMIT: usize = 1 << 24; // 16 MiB
 
+/// A native (non-plugin) age identity.
+///
+/// This is the union of the identity types that age can serialize to a
+/// Bech32 secret-key string in an identity file. It exists so that
+/// [`IdentityFileEntry`] can carry any of them without becoming plugin-only.
+///
+/// The `TagPq` variant is boxed because `tagpq::Identity` carries the ML-KEM
+/// decapsulation key (~3.3 KB); boxing keeps `IdentityFileEntry` small for the
+/// common X25519 case.
+#[derive(Clone)]
+enum NativeIdentity {
+    /// The standard X25519 age identity type.
+    X25519(x25519::Identity),
+    /// The rage-proposed tagged post-quantum identity type
+    /// (see [`crate::tagpq::Identity`]).
+    TagPq(Box<crate::tagpq::Identity>),
+}
+
 /// The supported kinds of identities within an [`IdentityFile`].
 #[derive(Clone)]
 enum IdentityFileEntry {
-    /// The standard age identity type.
-    Native(x25519::Identity),
+    /// A native (non-plugin) age identity.
+    Native(NativeIdentity),
     /// A plugin-compatible identity.
     #[cfg(feature = "plugin")]
     #[cfg_attr(docsrs, doc(cfg(feature = "plugin")))]
@@ -36,7 +54,8 @@ impl IdentityFileEntry {
         callbacks: impl Callbacks,
     ) -> Result<Box<dyn crate::Identity + Send + Sync>, DecryptError> {
         match self {
-            IdentityFileEntry::Native(i) => Ok(Box::new(i)),
+            IdentityFileEntry::Native(NativeIdentity::X25519(i)) => Ok(Box::new(i)),
+            IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => Ok(i),
             #[cfg(feature = "plugin")]
             IdentityFileEntry::Plugin(i) => Ok(Box::new(
                 crate::plugin::Plugin::new(i.plugin())
@@ -91,26 +110,34 @@ impl IdentityFile<NoCallbacks> {
 
             match line.parse::<x25519::Identity>() {
                 Ok(identity) => {
-                    identities.push(IdentityFileEntry::Native(identity));
+                    identities.push(IdentityFileEntry::Native(NativeIdentity::X25519(
+                        identity,
+                    )));
                 }
-                _ => {
-                    if let Some(identity) = {
-                        #[cfg(feature = "plugin")]
-                        {
-                            line.parse::<plugin::Identity>().ok()
-                        }
+                _ => match line.parse::<crate::tagpq::Identity>() {
+                    Ok(identity) => {
+                        identities.push(IdentityFileEntry::Native(NativeIdentity::TagPq(
+                            Box::new(identity),
+                        )));
+                    }
+                    _ => {
+                        if let Some(identity) = {
+                            #[cfg(feature = "plugin")]
+                            {
+                                line.parse::<plugin::Identity>().ok()
+                            }
 
-                        #[cfg(not(feature = "plugin"))]
-                        None
-                    } {
-                        #[cfg(feature = "plugin")]
-                        {
-                            identities.push(IdentityFileEntry::Plugin(identity));
-                        }
+                            #[cfg(not(feature = "plugin"))]
+                            None
+                        } {
+                            #[cfg(feature = "plugin")]
+                            {
+                                identities.push(IdentityFileEntry::Plugin(identity));
+                            }
 
-                        // Add a binding to provide a type when plugins are disabled.
-                        #[cfg(not(feature = "plugin"))]
-                        let _: () = identity;
+                            // Add a binding to provide a type when plugins are disabled.
+                            #[cfg(not(feature = "plugin"))]
+                            let _: () = identity;
                     } else {
                         line.zeroize();
 
@@ -133,6 +160,7 @@ impl IdentityFile<NoCallbacks> {
                         ));
                     }
                 }
+            }
             }
 
             line.zeroize();
@@ -174,8 +202,14 @@ impl<C: Callbacks> IdentityFile<C> {
 
         for identity in &self.identities {
             match identity {
-                IdentityFileEntry::Native(sk) => writeln!(output, "{}", sk.to_public())
-                    .map_err(IdentityFileConvertError::FailedToWriteOutput)?,
+                IdentityFileEntry::Native(NativeIdentity::X25519(sk)) => {
+                    writeln!(output, "{}", sk.to_public())
+                        .map_err(IdentityFileConvertError::FailedToWriteOutput)?
+                }
+                IdentityFileEntry::Native(NativeIdentity::TagPq(sk)) => {
+                    writeln!(output, "{}", sk.to_public())
+                        .map_err(IdentityFileConvertError::FailedToWriteOutput)?
+                }
                 #[cfg(feature = "plugin")]
                 IdentityFileEntry::Plugin(id) => {
                     return Err(IdentityFileConvertError::IdentityFileContainsPlugin {
@@ -265,7 +299,12 @@ impl RecipientsAccumulator {
     pub(crate) fn with_identities<C: Callbacks>(&mut self, identity_file: IdentityFile<C>) {
         for entry in identity_file.identities {
             match entry {
-                IdentityFileEntry::Native(i) => self.recipients.push(Box::new(i.to_public())),
+                IdentityFileEntry::Native(NativeIdentity::X25519(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
+                IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
                 #[cfg(feature = "plugin")]
                 IdentityFileEntry::Plugin(i) => self.plugin_identities.push(i),
             }
@@ -275,7 +314,12 @@ impl RecipientsAccumulator {
     pub(crate) fn with_identities_ref<C: Callbacks>(&mut self, identity_file: &IdentityFile<C>) {
         for entry in &identity_file.identities {
             match entry {
-                IdentityFileEntry::Native(i) => self.recipients.push(Box::new(i.to_public())),
+                IdentityFileEntry::Native(NativeIdentity::X25519(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
+                IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
                 #[cfg(feature = "plugin")]
                 IdentityFileEntry::Plugin(i) => self.plugin_identities.push(i.clone()),
             }
@@ -322,7 +366,7 @@ pub(crate) mod tests {
     use age_core::secrecy::ExposeSecret;
     use std::io::BufReader;
 
-    use super::{IdentityFile, IdentityFileEntry};
+    use super::{IdentityFile, IdentityFileEntry, NativeIdentity};
 
     pub(crate) const TEST_SK: &str =
         "AGE-SECRET-KEY-1GQ9778VQXMMJVE8SK7J6VT8UJ4HDQAJUVSFCWCM02D8GEWQ72PVQ2Y5J33";
@@ -332,9 +376,10 @@ pub(crate) mod tests {
         let f = IdentityFile::from_buffer(buf).unwrap();
         assert_eq!(f.identities.len(), num_keys);
         match &f.identities[0] {
-            IdentityFileEntry::Native(identity) => {
+            IdentityFileEntry::Native(NativeIdentity::X25519(identity)) => {
                 assert_eq!(identity.to_string().expose_secret(), TEST_SK)
             }
+            IdentityFileEntry::Native(NativeIdentity::TagPq(_)) => panic!(),
             #[cfg(feature = "plugin")]
             IdentityFileEntry::Plugin(_) => panic!(),
         }
@@ -391,5 +436,84 @@ pub(crate) mod tests {
     fn incomplete_secret_key_encoding() {
         let buf = BufReader::new(&TEST_SK.as_bytes()[..4]);
         assert!(IdentityFile::from_buffer(buf).is_err());
+    }
+
+    /// Generates a tagpq identity, returns its secret-key line and the
+    /// matching recipient.
+    fn fresh_tagpq_identity_line() -> (String, crate::tagpq::Recipient) {
+        let identity = crate::tagpq::Identity::generate();
+        let recipient = identity.to_public();
+        let line = identity.to_string().expose_secret().to_owned();
+        (line, recipient)
+    }
+
+    #[test]
+    fn identity_file_loads_tagpq() {
+        let (line, recipient) = fresh_tagpq_identity_line();
+        let buf = BufReader::new(line.as_bytes());
+        let f = IdentityFile::from_buffer(buf).unwrap();
+        assert_eq!(f.identities.len(), 1);
+        // The parsed identity round-trips back to the same recipient.
+        let parsed_recipient = match &f.identities[0] {
+            IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => i.to_public(),
+            _ => panic!("expected a TagPq native identity"),
+        };
+        assert_eq!(parsed_recipient, recipient);
+    }
+
+    #[test]
+    fn identity_file_mixed() {
+        let (tagpq_line, _) = fresh_tagpq_identity_line();
+        let mixed = format!("{}\n{}", TEST_SK, tagpq_line);
+        let buf = BufReader::new(mixed.as_bytes());
+        let f = IdentityFile::from_buffer(buf).unwrap();
+        assert_eq!(f.identities.len(), 2);
+        // Both variants are present.
+        let mut saw_x25519 = false;
+        let mut saw_tagpq = false;
+        for entry in &f.identities {
+            match entry {
+                IdentityFileEntry::Native(NativeIdentity::X25519(_)) => saw_x25519 = true,
+                IdentityFileEntry::Native(NativeIdentity::TagPq(_)) => saw_tagpq = true,
+                #[cfg(feature = "plugin")]
+                IdentityFileEntry::Plugin(_) => panic!("unexpected plugin identity"),
+            }
+        }
+        assert!(saw_x25519, "x25519 identity missing from mixed file");
+        assert!(saw_tagpq, "tagpq identity missing from mixed file");
+    }
+
+    #[test]
+    fn tagpq_decrypt_end_to_end() {
+        use age_core::format::FileKey;
+        use rand::{rand_core::UnwrapErr, rngs::SysRng, Rng};
+        use crate::Recipient as _;
+
+        // Generate an identity; serialize + reparse it through IdentityFile to
+        // exercise Component 2 the same way `rage -d -i` would.
+        let identity = crate::tagpq::Identity::generate();
+        let recipient = identity.to_public();
+        let line = identity.to_string().expose_secret().to_owned();
+
+        let mut file_key_bytes = [0u8; 16];
+        UnwrapErr(SysRng).fill_bytes(&mut file_key_bytes);
+        let file_key = FileKey::new(Box::new(file_key_bytes));
+
+        // Wrap with the recipient.
+        let (stanzas, _) = recipient.wrap_file_key(&file_key).unwrap();
+
+        // Load the identity file via the standard parser path, then convert
+        // to a `Box<dyn Identity>` exactly as the decrypt CLI does.
+        let buf = BufReader::new(line.as_bytes());
+        let identity_file = IdentityFile::from_buffer(buf).unwrap();
+        let identities: Vec<Box<dyn crate::Identity + Send + Sync>> =
+            identity_file.into_identities().unwrap();
+        assert_eq!(identities.len(), 1);
+
+        let recovered = identities[0]
+            .unwrap_stanza(&stanzas[0])
+            .expect("stanza was wrapped to this recipient")
+            .expect("decryption should succeed");
+        assert_eq!(recovered.expose_secret(), file_key.expose_secret());
     }
 }
