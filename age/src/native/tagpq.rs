@@ -5,8 +5,8 @@ use std::fmt;
 
 use age_core::{
     format::{FileKey, Stanza},
-    primitives::{bech32_decode, bech32_encode_to_fmt, hpke_open, hpke_seal},
-    secrecy::ExposeSecret,
+    primitives::{bech32_decode, bech32_encode, bech32_encode_to_fmt, hpke_open, hpke_seal},
+    secrecy::{zeroize::Zeroize, ExposeSecret, SecretString},
 };
 use base64::{prelude::BASE64_STANDARD_NO_PAD, Engine};
 use cipher::{KeySizeUser, typenum::Unsigned};
@@ -18,6 +18,16 @@ use subtle::ConstantTimeEq;
 use crate::{DecryptError, EncryptError};
 
 const RECIPIENT_PREFIX: bech32::Hrp = bech32::Hrp::parse_unchecked("age1tagpq");
+
+// NOTE: `AGE-SECRET-KEY-TAGPQ-` is a rage-proposed Bech32 HRP for serializing
+// the software `tagpq::Identity`. There is no upstream age-spec equivalent:
+// Go age deliberately omits a software Identity for the tagged post-quantum
+// recipient (it assumes a hardware token performs decapsulation). The HRP
+// mirrors both (a) the public `age1tagpq` HRP and (b) Go age's
+// `AGE-SECRET-KEY-PQ-` pattern for X-Wing; `TAGPQ` distinguishes this from a
+// future X-Wing `PQ` identity. The payload is the 32-byte KEM seed (see
+// `tagpq::kem::PrivateKey`'s `Serializable` impl, `OutputSize = U32`).
+const SECRET_KEY_PREFIX: bech32::Hrp = bech32::Hrp::parse_unchecked("AGE-SECRET-KEY-TAGPQ-");
 
 const MLKEM768P256TAG_RECIPIENT_TAG: &str = "mlkem768p256tag";
 const MLKEM768P256TAG_SALT: &str = "age-encryption.org/mlkem768p256tag";
@@ -111,14 +121,23 @@ impl crate::Recipient for Recipient {
 ///
 /// Like [`Recipient`], this identity type uses stanzas that carry a recipient
 /// tag in their args. This enables a cheap pre-decap reject: when
-/// [`Identity::unwrap_stanza`] is offered a stanza addressed to a different
-/// recipient, it returns `None` after a single HKDF, without paying for the
-/// ML-KEM + P-256 decapsulation.
+/// [`crate::Identity::unwrap_stanza`] is offered a stanza addressed to a
+/// different recipient, it returns `None` after a single HKDF, without paying
+/// for the ML-KEM + P-256 decapsulation.
 ///
 /// This is a software identity — an extension to the upstream `age` design,
 /// which assumes a hardware token performs decryption for the tagged
 /// recipients. It exists to support server-side / relay decryption use cases
 /// where many identities trial-decrypt many stanzas.
+///
+/// # Secret-key encoding
+///
+/// Identities serialize to the rage-proposed Bech32 HRP `AGE-SECRET-KEY-TAGPQ-`
+/// (see [`Identity::to_string`] and [`FromStr`]). There is no
+/// upstream age-spec equivalent: Go age deliberately omits a software Identity
+/// for the tagged post-quantum recipient.
+///
+/// [`FromStr`]: std::str::FromStr
 #[derive(Clone)]
 pub struct Identity {
     sk: <Kem as hpke::Kem>::PrivateKey,
@@ -127,7 +146,63 @@ pub struct Identity {
     recipient: Recipient,
 }
 
+impl std::str::FromStr for Identity {
+    type Err = &'static str;
+
+    /// Parses a `tagpq` identity from its `AGE-SECRET-KEY-TAGPQ-1...` Bech32
+    /// encoding. Mirrors `x25519::Identity::from_str`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        bech32_decode(
+            s,
+            |_| "invalid Bech32 encoding",
+            |hrp| {
+                (hrp == SECRET_KEY_PREFIX)
+                    .then_some(())
+                    .ok_or("incorrect HRP")
+            },
+            |_, bytes| {
+                let mut buf = bytes.collect::<Vec<_>>();
+                let identity = TryInto::<[u8; 32]>::try_into(buf.as_slice())
+                    .map_err(|_| "incorrect identity length")
+                    .map(|seed| Identity::from_bytes(&seed));
+
+                // Clear intermediates
+                buf.zeroize();
+
+                identity
+            },
+        )
+    }
+}
+
 impl Identity {
+    /// Generates a new random `tagpq` identity.
+    ///
+    /// Mirrors `x25519::Identity::generate`.
+    pub fn generate() -> Self {
+        let (sk, pk) = <Kem as hpke::Kem>::gen_keypair_with_rng(&mut UnwrapErr(SysRng));
+        Self {
+            sk,
+            recipient: Recipient(pk),
+        }
+    }
+
+    /// Serializes this identity as an `AGE-SECRET-KEY-TAGPQ-1...` string.
+    ///
+    /// Mirrors `x25519::Identity::to_string`. Returns a [`SecretString`] so
+    /// the caller is encouraged to handle the secret material carefully.
+    pub fn to_string(&self) -> SecretString {
+        let mut sk_bytes = self.sk.to_bytes();
+        let mut encoded = bech32_encode(SECRET_KEY_PREFIX, &sk_bytes);
+        let ret = SecretString::from(encoded.to_uppercase());
+
+        // Clear intermediates
+        sk_bytes.zeroize();
+        encoded.zeroize();
+
+        ret
+    }
+
     /// Constructs an identity from its 32-byte seed.
     ///
     /// The seed is expanded by the KEM's `derive_keypair` into the ML-KEM
@@ -230,7 +305,6 @@ pub(crate) mod tests {
     use crate::{DecryptError, Identity as _, Recipient as _};
 
     pub(crate) const TEST_RECIPIENT: &str = "age1tagpq1m3e4wvp6hzcrn9exhy0ae3xfx2sjymp594k3tg7j4dpmj922we65vtnmrt2pyallax8669zqkr2pmfchptr4n38kug2xmcmp3adk2lnjqu00x5kxz5pvhmrltvfh9wuq973pcx35cnq8syn9qd3tzpehgztl4xpzr3tpd67g8af9trnjpc05gh7wu536aq4qt2y8zhsm4tvrfpsfl36qs5fpzysnk3sp9w77qzeg49357xex40v4s2lvt620swyys7u8yxdcnu4rkkwxdmt55gsuc3h5c5swahnegjgqwc60hn085ec3sjztwm45l44y3j2at9t6v9zra4ek3kek6waecqm98yaxl37w0d2zra626nz63jdm5sg59w7lyptw83zm6fntd8d0x03a9z6h9prfgpygzar6zrxjcrt4cdctk2mhf95s4a6v4zklfd49xhpsaeujm57thx2x3e3hwzc86ftfhmq5mkxxz3d6r8ws24xj4qfn73eyezg2wy094e3why592pghz27ruq3vkyegrv80eftnw9wqzwgvnwyseaus0yt84fylzrpzp6x2fguxuqjmgudr8xd33qm30evdpxd3jvjg8qh4q60kyq80jgff369k7nrepdc38grd2dava520excqp0ey0x39khx8ry03yffcatgv84fsx5j49djpapedsy693zute5xv5g2ewzrlj5se7akvkc4g4vmzhputpq8eyj9wz5dz6qtn7g3cfpd95nahw4ytspan0feyye04dcylv24ege7zkaj004gjwcxqxfqu2quawa83sx452jqjn8t48czp0xspwgnmvjyhttzzy6nhq8xzkdwnvsfefkwva6asrqc93zjn4rly5gnlv93xy3uzmr39szvjnf63426qzyeyvguc4vdcquwgsxgq236afcpqz866ny4tn7ckc0umefj242rt5vtvwqzzrvfev2mpvqcufp9pqvefyv4ftyuhgausfzuaadsczeykmft5wv3frzgrcp9ztr93h478ke4t86spp2uhyjkj73mp9g92ddk2fpv7v3njzsqgwhq3789sqrgkskehn0zjscckhwftyq4vet7vrlx2hs5kd9cwnq6t0djffhh3zquh4j3p0yaj9z2rc9wykg0usqw7983rrgur9jg8rnnqypwcz2lyclnnc705fc5g3an93ps60q6mxqp85u0ewtxdjlqcks84yduft0a0g6e7naew3v9u2d08knarvajn8q3gq9pgxde3s7nx94lus48wwvw2xjm7k82tvylec2393jdsuvch2xpe77w8hpv9nvsxfsrs270njpmfvpmgyk2cffl9tjp3qqcc4dfkf5rme2dg0x7ew8g39www5smm705q5da4eqvnqwrkavtq6xje9ss38hnkglz4eddz8f5qruvqmq2ff9l22gwkv8h432rdkysy0grkul8e2fedvkyyapfxt760udcgu92m54wl9yavmj4ga3ph9r5n99cjrq6wj5v33x33fe5vkjvfwnnt40wuv2hyexc9f4ylyqv9ldqq9epd4yuv8vrsfx2qy2kqz08kqhnzspy6s0x8fa5c2xkg5y2q0rvz4vnk7rp0acg6eksc3t7cxnn8y7glkjsqja3p56uz6vvhcw55d3ysad0hvsqxpjnc7svenf2gc5xn5kyr0et2vvyruxlnpqcdpqh9pzplumy5yzjxftyzh9ujfw0jq7ee60zx2x23p0jzyh9dvmly8p9h9ysptlqu7kwnejd65dnr75a0np2fvke8xen38r57w6z3wz3mycjmmn267wwxndfh9jdps7uxtct2wwfgamkpa5ap8s96lhfjztpwcm6fguhphu38yunu2v4vz3syzrvgwtqpemkewzp766nyu6texxvjlaemnhyyqutkcy6a42vqfsz49rw5wr4gt70r4vdaasehqjg46fnyts4sthrxadfllha3avu49wsj2c4jx";
-
     #[test]
     fn recipient_encoding() {
         let recipient: Recipient = TEST_RECIPIENT.parse().unwrap();
@@ -394,5 +468,40 @@ pub(crate) mod tests {
             .expect("stanza was wrapped to this identity")
             .expect("decryption should succeed");
         assert_eq!(recovered.expose_secret(), file_key.expose_secret());
+    }
+
+    #[test]
+    fn tagpq_identity_encoding_roundtrip() {
+        let identity = Identity::generate();
+        let recipient = identity.to_public();
+
+        let serialized = identity.to_string();
+        let parsed: Identity = serialized.expose_secret().parse().unwrap();
+
+        // Identity is not PartialEq (mirrors x25519::Identity); compare via
+        // the derived recipient, which is.
+        assert_eq!(parsed.to_public(), recipient);
+
+        // The round-tripped identity must actually decrypt: wrap a file key
+        // to the original recipient and unwrap with the parsed identity.
+        let file_key = FileKey::new(Box::new([7; 16]));
+        let (stanzas, _) = recipient.wrap_file_key(&file_key).unwrap();
+        let recovered = parsed
+            .unwrap_stanza(&stanzas[0])
+            .expect("stanza was wrapped to this recipient")
+            .expect("decryption should succeed");
+        assert_eq!(recovered.expose_secret(), file_key.expose_secret());
+    }
+
+    #[test]
+    fn tagpq_identity_secret_key_prefix() {
+        // The rage-proposed secret-key encoding must use the documented HRP.
+        let identity = Identity::generate();
+        let serialized = identity.to_string();
+        let s = serialized.expose_secret();
+        assert!(
+            s.starts_with("AGE-SECRET-KEY-TAGPQ-1"),
+            "expected rage-proposed TAGPQ HRP, got: {s}",
+        );
     }
 }
