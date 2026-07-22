@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 pub mod scrypt;
 pub mod tag;
 pub mod tagpq;
+pub mod pq;
 pub mod x25519;
 
 fn static_tag(pk: &[u8]) -> [u8; 4] {

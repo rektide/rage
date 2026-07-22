@@ -34,6 +34,9 @@ enum NativeIdentity {
     /// The rage-proposed tagged post-quantum identity type
     /// (see [`crate::tagpq::Identity`]).
     TagPq(Box<crate::tagpq::Identity>),
+    /// The rage-proposed anonymous post-quantum identity type (X-Wing)
+    /// (see [`crate::pq::Identity`]).
+    Pq(Box<crate::pq::Identity>),
 }
 
 /// The supported kinds of identities within an [`IdentityFile`].
@@ -56,6 +59,7 @@ impl IdentityFileEntry {
         match self {
             IdentityFileEntry::Native(NativeIdentity::X25519(i)) => Ok(Box::new(i)),
             IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => Ok(i),
+            IdentityFileEntry::Native(NativeIdentity::Pq(i)) => Ok(i),
             #[cfg(feature = "plugin")]
             IdentityFileEntry::Plugin(i) => Ok(Box::new(
                 crate::plugin::Plugin::new(i.plugin())
@@ -120,7 +124,13 @@ impl IdentityFile<NoCallbacks> {
                             Box::new(identity),
                         )));
                     }
-                    _ => {
+                    _ => match line.parse::<crate::pq::Identity>() {
+                        Ok(identity) => {
+                            identities.push(IdentityFileEntry::Native(NativeIdentity::Pq(
+                                Box::new(identity),
+                            )));
+                        }
+                        _ => {
                         if let Some(identity) = {
                             #[cfg(feature = "plugin")]
                             {
@@ -158,6 +168,7 @@ impl IdentityFile<NoCallbacks> {
                                 )
                             },
                         ));
+                    }
                     }
                 }
             }
@@ -207,6 +218,10 @@ impl<C: Callbacks> IdentityFile<C> {
                         .map_err(IdentityFileConvertError::FailedToWriteOutput)?
                 }
                 IdentityFileEntry::Native(NativeIdentity::TagPq(sk)) => {
+                    writeln!(output, "{}", sk.to_public())
+                        .map_err(IdentityFileConvertError::FailedToWriteOutput)?
+                }
+                IdentityFileEntry::Native(NativeIdentity::Pq(sk)) => {
                     writeln!(output, "{}", sk.to_public())
                         .map_err(IdentityFileConvertError::FailedToWriteOutput)?
                 }
@@ -305,6 +320,9 @@ impl RecipientsAccumulator {
                 IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => {
                     self.recipients.push(Box::new(i.to_public()))
                 }
+                IdentityFileEntry::Native(NativeIdentity::Pq(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
                 #[cfg(feature = "plugin")]
                 IdentityFileEntry::Plugin(i) => self.plugin_identities.push(i),
             }
@@ -318,6 +336,9 @@ impl RecipientsAccumulator {
                     self.recipients.push(Box::new(i.to_public()))
                 }
                 IdentityFileEntry::Native(NativeIdentity::TagPq(i)) => {
+                    self.recipients.push(Box::new(i.to_public()))
+                }
+                IdentityFileEntry::Native(NativeIdentity::Pq(i)) => {
                     self.recipients.push(Box::new(i.to_public()))
                 }
                 #[cfg(feature = "plugin")]
@@ -380,6 +401,7 @@ pub(crate) mod tests {
                 assert_eq!(identity.to_string().expose_secret(), TEST_SK)
             }
             IdentityFileEntry::Native(NativeIdentity::TagPq(_)) => panic!(),
+            IdentityFileEntry::Native(NativeIdentity::Pq(_)) => panic!(),
             #[cfg(feature = "plugin")]
             IdentityFileEntry::Plugin(_) => panic!(),
         }
@@ -475,6 +497,7 @@ pub(crate) mod tests {
             match entry {
                 IdentityFileEntry::Native(NativeIdentity::X25519(_)) => saw_x25519 = true,
                 IdentityFileEntry::Native(NativeIdentity::TagPq(_)) => saw_tagpq = true,
+                IdentityFileEntry::Native(NativeIdentity::Pq(_)) => panic!("unexpected pq identity"),
                 #[cfg(feature = "plugin")]
                 IdentityFileEntry::Plugin(_) => panic!("unexpected plugin identity"),
             }
