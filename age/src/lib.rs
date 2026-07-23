@@ -256,6 +256,7 @@ mod native;
 pub use native::scrypt;
 pub use native::tag;
 pub use native::tagpq;
+pub use native::tagxwing;
 pub use native::pq;
 pub use native::x25519;
 

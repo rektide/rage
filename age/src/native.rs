@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 pub mod scrypt;
 pub mod tag;
 pub mod tagpq;
+pub mod tagxwing;
 pub mod pq;
 pub mod x25519;
 
