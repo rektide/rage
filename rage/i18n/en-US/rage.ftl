@@ -112,6 +112,8 @@ rage-after-help-example =
 keygen-help-flag-output = {help-flag-output} Defaults to standard output.
 keygen-help-flag-convert = Convert an identity file to a recipients file.
 keygen-help-flag-tagpq = Generate a rage-proposed tagged post-quantum (mlkem768p256tag) identity instead of the default X25519 identity.
+keygen-help-flag-pq = Generate a rage-proposed anonymous post-quantum X-Wing (mlkem768x25519) identity instead of the default X25519 identity.
+keygen-help-flag-tagxwing = Generate a rage-proposed tagged X-Wing (mlkem768x25519tag) identity instead of the default X25519 identity.
 
 ## Formatting
 

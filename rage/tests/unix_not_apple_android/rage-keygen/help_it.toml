@@ -14,5 +14,7 @@ Opzioni:
   -o, --output <OUTPUT>  Scrivi l'output al file OUTPUT. Standard output di default.
   -y                     Converti un file di identità in un file di destinatari.
       --tagpq            Genera un'identità post-quantistica etichettata (mlkem768p256tag) proposta da rage anziché l'identità X25519 predefinita.
+      --pq               Genera un'identità post-quantistica anonima X-Wing (mlkem768x25519) proposta da rage anziché l'identità X25519 predefinita.
+      --tagxwing         Genera un'identità X-Wing etichettata (mlkem768x25519tag) proposta da rage anziché l'identità X25519 predefinita.
 """
 stderr = ""

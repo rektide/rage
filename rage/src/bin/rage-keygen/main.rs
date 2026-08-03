@@ -49,27 +49,44 @@ fn main() -> Result<(), error::Error> {
     if opts.convert {
         convert(opts.input, output)
     } else {
-        generate(opts.tagpq, output).map_err(error::Error::FailedToWriteOutput)
+        generate(opts.tagpq, opts.pq, opts.tagxwing, output)
+            .map_err(error::Error::FailedToWriteOutput)
     }
 }
 
-fn generate(tagpq: bool, mut output: file_io::OutputWriter) -> io::Result<()> {
-    // Branch on the key kind. Both identities expose the same
-    // `to_public()` / `to_string()` surface, so the output formatting is
-    // identical for both.
-    let pk_line;
-    let secret_line;
-    if tagpq {
+fn generate(
+    tagpq: bool,
+    pq: bool,
+    tagxwing: bool,
+    mut output: file_io::OutputWriter,
+) -> io::Result<()> {
+    // All identity types expose the same `to_public()` / `to_string()` surface,
+    // so the output formatting is identical regardless of key kind.
+    let (pk_line, secret_line) = if tagpq {
         let sk = age::tagpq::Identity::generate();
-        let pk = sk.to_public();
-        pk_line = format!("{}", pk);
-        secret_line = sk.to_string().expose_secret().to_owned();
+        (
+            format!("{}", sk.to_public()),
+            sk.to_string().expose_secret().to_owned(),
+        )
+    } else if pq {
+        let sk = age::pq::Identity::generate();
+        (
+            format!("{}", sk.to_public()),
+            sk.to_string().expose_secret().to_owned(),
+        )
+    } else if tagxwing {
+        let sk = age::tagxwing::Identity::generate();
+        (
+            format!("{}", sk.to_public()),
+            sk.to_string().expose_secret().to_owned(),
+        )
     } else {
         let sk = age::x25519::Identity::generate();
-        let pk = sk.to_public();
-        pk_line = format!("{}", pk);
-        secret_line = sk.to_string().expose_secret().to_owned();
-    }
+        (
+            format!("{}", sk.to_public()),
+            sk.to_string().expose_secret().to_owned(),
+        )
+    };
 
     writeln!(
         output,

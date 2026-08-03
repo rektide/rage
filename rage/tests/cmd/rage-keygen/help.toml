@@ -12,5 +12,7 @@ Options:
   -o, --output <OUTPUT>  Write the result to the file at path OUTPUT. Defaults to standard output.
   -y                     Convert an identity file to a recipients file.
       --tagpq            Generate a rage-proposed tagged post-quantum (mlkem768p256tag) identity instead of the default X25519 identity.
+      --pq               Generate a rage-proposed anonymous post-quantum X-Wing (mlkem768x25519) identity instead of the default X25519 identity.
+      --tagxwing         Generate a rage-proposed tagged X-Wing (mlkem768x25519tag) identity instead of the default X25519 identity.
 """
 stderr = ""

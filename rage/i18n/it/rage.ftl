@@ -111,6 +111,8 @@ rage-after-help-example =
 keygen-help-flag-output = {help-flag-output} Standard output di default.
 keygen-help-flag-convert = Converti un file di identità in un file di destinatari.
 keygen-help-flag-tagpq = Genera un'identità post-quantistica etichettata (mlkem768p256tag) proposta da rage anziché l'identità X25519 predefinita.
+keygen-help-flag-pq = Genera un'identità post-quantistica anonima X-Wing (mlkem768x25519) proposta da rage anziché l'identità X25519 predefinita.
+keygen-help-flag-tagxwing = Genera un'identità X-Wing etichettata (mlkem768x25519tag) proposta da rage anziché l'identità X25519 predefinita.
 
 ## Formatting
 
